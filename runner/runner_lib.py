@@ -189,10 +189,15 @@ def assess_repo(org: str, repo: str, output_dir: Path) -> str:
         )
 
         # Commit hash pre-check — skip if HEAD matches the last assessed commit
-        head_hash = subprocess.check_output(
+        # Empty repos (no commits) have no HEAD; skip them gracefully.
+        head_result = subprocess.run(
             ["git", "-C", str(clone_dir), "rev-parse", "HEAD"],
+            capture_output=True,
             timeout=10,
-        ).decode().strip()
+        )
+        if head_result.returncode != 0:
+            return "skipped:empty"
+        head_hash = head_result.stdout.decode().strip()
         existing_latest = repo_submissions_dir / "assessment-latest.json"
         prior_hash = _prior_commit_hash(existing_latest)
         if prior_hash and head_hash == prior_hash:
@@ -281,7 +286,9 @@ def run_batch(
                 repo = futures[future]
                 try:
                     result = future.result()
-                    if result == "skipped:unchanged":
+                    if result == "skipped:empty":
+                        print(f"  ⏭  {org}/{repo} — empty repo, skipped")
+                    elif result == "skipped:unchanged":
                         print(f"  ⏭  {org}/{repo} — unchanged, skipped")
                     else:
                         print(f"  ✓ {org}/{repo} → {result}")
