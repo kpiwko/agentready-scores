@@ -151,6 +151,23 @@ def discover_org_repos(org: str) -> List[str]:
 discover_prod_repos = discover_org_repos
 
 
+def check_repo_access(org: str, repo: str) -> bool:
+    """Return True if the configured GH token can reach the repo, False otherwise."""
+    token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
+    headers = {"Accept": "application/vnd.github.v3+json"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    try:
+        resp = requests.head(
+            f"https://api.github.com/repos/{org}/{repo}",
+            headers=headers,
+            timeout=15,
+        )
+        return resp.status_code == 200
+    except requests.RequestException:
+        return False
+
+
 def _prior_commit_hash(latest_json: Path) -> Optional[str]:
     """
     Return repository.commit_hash from an existing assessment-latest.json,
@@ -167,7 +184,11 @@ def assess_repo(org: str, repo: str, output_dir: Path) -> str:
     """
     Clone repo, run agentready container, extract JSON, write to submissions dir.
     Returns the path of the assessment JSON written, or raises on failure.
+    Returns "skipped:inaccessible" when the token cannot reach the repo.
     """
+    if not check_repo_access(org, repo):
+        return "skipped:inaccessible"
+
     repo_submissions_dir = output_dir / org / repo
     repo_submissions_dir.mkdir(parents=True, exist_ok=True)
 
@@ -260,12 +281,14 @@ def run_batch(
     output_dir: Path,
     workers: int,
     retries: int,
-) -> Tuple[List[str], List[str]]:
+) -> Tuple[List[str], List[str], List[str]]:
     """
-    Run assessments concurrently. Returns (succeeded_repos, failed_repos).
-    Retries failed repos up to `retries` times.
+    Run assessments concurrently. Returns (succeeded, failed, inaccessible).
+    Inaccessible repos (token lacks access) are separated on the first attempt
+    and never retried. Only assessment failures are retried.
     """
     succeeded = []
+    inaccessible = []
     failed = list(repos)
 
     for attempt in range(retries + 1):
@@ -286,7 +309,10 @@ def run_batch(
                 repo = futures[future]
                 try:
                     result = future.result()
-                    if result == "skipped:empty":
+                    if result == "skipped:inaccessible":
+                        print(f"  🔒 {org}/{repo} — inaccessible (private or token lacks access)")
+                        inaccessible.append(repo)
+                    elif result == "skipped:empty":
                         print(f"  ⏭  {org}/{repo} — empty repo, skipped")
                     elif result == "skipped:unchanged":
                         print(f"  ⏭  {org}/{repo} — unchanged, skipped")
@@ -297,7 +323,7 @@ def run_batch(
                     print(f"  ✗ {org}/{repo}: {e}")
                     failed.append(repo)
 
-    return succeeded, failed
+    return succeeded, failed, inaccessible
 
 
 def commit_results(repo_root: Path, org: str, repos: List[str]) -> None:

@@ -85,11 +85,11 @@ def process_org(org, repos, exclusions, args, runner_lib):
 
     if not repos:
         print(f"No repos to assess for {org}. Skipping.")
-        return 0, 0
+        return 0, 0, 0
 
     print(f"\nAssessing {len(repos)} repos in {org} with {args.workers} workers...")
 
-    succeeded, failed = run_batch(
+    succeeded, failed, inaccessible = run_batch(
         org=org,
         repos=repos,
         output_dir=args.output_dir,
@@ -107,7 +107,14 @@ def process_org(org, repos, exclusions, args, runner_lib):
     elif failed_path.exists():
         failed_path.unlink()
 
-    return len(succeeded), len(failed)
+    inaccessible_path = SCRIPT_DIR / f"inaccessible-{org}.yaml"
+    if inaccessible:
+        write_failed_repos(inaccessible_path, org, inaccessible)
+        print(f"{len(inaccessible)} repos inaccessible. Written to {inaccessible_path}")
+    elif inaccessible_path.exists():
+        inaccessible_path.unlink()
+
+    return len(succeeded), len(failed), len(inaccessible)
 
 
 def main():
@@ -132,7 +139,7 @@ def main():
         "write_failed_repos": write_failed_repos,
     }
 
-    total_succeeded = total_failed = 0
+    total_succeeded = total_failed = total_inaccessible = 0
 
     if args.from_file:
         for path_str in args.from_file:
@@ -143,9 +150,10 @@ def main():
             except SchemaError as exc:
                 print(f"ERROR: {exc}", file=sys.stderr)
                 sys.exit(2)
-            s, f = process_org(org, repos, exclusions, args, runner_lib)
+            s, f, i = process_org(org, repos, exclusions, args, runner_lib)
             total_succeeded += s
             total_failed += f
+            total_inaccessible += i
     else:
         org = args.org
         repos = []
@@ -154,11 +162,15 @@ def main():
         default_yaml = SCRIPT_DIR / "repos.yaml"
         if default_yaml.exists():
             exclusions = load_exclusions(default_yaml)
-        s, f = process_org(org, repos, exclusions, args, runner_lib)
+        s, f, i = process_org(org, repos, exclusions, args, runner_lib)
         total_succeeded += s
         total_failed += f
+        total_inaccessible += i
 
-    print(f"\n=== Total: {total_succeeded} succeeded, {total_failed} failed ===")
+    parts = [f"{total_succeeded} succeeded", f"{total_failed} failed"]
+    if total_inaccessible:
+        parts.append(f"{total_inaccessible} inaccessible")
+    print(f"\n=== Total: {', '.join(parts)} ===")
     if total_failed:
         sys.exit(1)
 

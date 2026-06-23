@@ -75,7 +75,14 @@ org: your-org-name
 
 ## Failures
 
-When any repo fails to assess, the runner writes `runner/failed-{org}.yaml` (same format as the org YAML) and commits it to the repo. On a fully clean run the file is removed.
+The runner distinguishes two kinds of problems:
+
+| File | Cause | Retried? | Fails workflow? |
+|------|-------|----------|-----------------|
+| `runner/failed-{org}.yaml` | Assessment error (timeout, container crash, missing output) | Yes (`--retries`) | Yes |
+| `runner/inaccessible-{org}.yaml` | Token cannot reach the repo (private, 403/404) | No | No |
+
+Both files use the same YAML format as org configs. On a fully clean run the corresponding file is removed.
 
 **Re-run failures locally:**
 
@@ -91,6 +98,8 @@ python runner/assess.py --from-file runner/failed-{your-org}.yaml
    runner/failed-konflux-ci.yaml
    ```
 3. Click **Run workflow** — only the previously failed repos will be assessed
+
+Inaccessible repos should not be re-run — they require a token with broader access or the repo to be made public.
 
 ## Editing an org YAML
 
