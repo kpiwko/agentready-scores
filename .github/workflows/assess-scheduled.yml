@@ -132,22 +132,24 @@ jobs:
             echo "failed_repos=" >> $GITHUB_OUTPUT
           fi
 
-      - name: Commit failed repos YAML (if any)
+      - name: Commit failed/inaccessible repos YAML (if any)
         if: always()
         run: |
-          files=$(ls runner/failed-*.yaml 2>/dev/null || true)
+          files=$(ls runner/failed-*.yaml runner/inaccessible-*.yaml 2>/dev/null || true)
           if [ -n "$files" ]; then
-            git add runner/failed-*.yaml
-            git commit -m "chore: record failed repos from run ${{ github.run_id }}" || true
+            git add runner/failed-*.yaml runner/inaccessible-*.yaml 2>/dev/null || true
+            git commit -m "chore: record failed/inaccessible repos from run ${{ github.run_id }}" || true
             git push || true
           fi
 
-      - name: Upload failed repos artifact (if any)
+      - name: Upload failed/inaccessible repos artifact (if any)
         if: always()
         uses: actions/upload-artifact@v7
         with:
           name: failed-repos
-          path: runner/failed-*.yaml
+          path: |
+            runner/failed-*.yaml
+            runner/inaccessible-*.yaml
           if-no-files-found: ignore
 
   notify:
