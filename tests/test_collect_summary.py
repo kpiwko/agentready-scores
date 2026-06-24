@@ -2,6 +2,8 @@ import sys
 from pathlib import Path
 from unittest.mock import patch, MagicMock
 import yaml
+import subprocess
+import os
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "runner"))
 
@@ -92,3 +94,60 @@ class TestCollectSummary:
         result = collect_summary(tmp_path)
         assert result["has_failures"] is False
         assert result["failed_count"] == 0
+
+
+class TestCollectSummaryCLI:
+    SCRIPT = str(Path(__file__).resolve().parent.parent / "runner" / "collect_summary.py")
+
+    def test_no_failures_exit_0(self, tmp_path):
+        output_file = tmp_path / "github_output"
+        output_file.touch()
+        env = {**os.environ, "GITHUB_OUTPUT": str(output_file)}
+        result = subprocess.run(
+            [sys.executable, self.SCRIPT, "--runner-dir", str(tmp_path)],
+            capture_output=True, text=True, env=env,
+        )
+        assert result.returncode == 0
+        content = output_file.read_text()
+        assert "has_failures=false" in content
+        assert "failed_count=0" in content
+
+    def test_failures_exit_1(self, tmp_path):
+        data = {"org": "testorg", "repos": ["broken-repo"]}
+        with open(tmp_path / "failed-testorg.yaml", "w") as f:
+            yaml.dump(data, f)
+        output_file = tmp_path / "github_output"
+        output_file.touch()
+        env = {**os.environ, "GITHUB_OUTPUT": str(output_file)}
+        result = subprocess.run(
+            [sys.executable, self.SCRIPT, "--runner-dir", str(tmp_path)],
+            capture_output=True, text=True, env=env,
+        )
+        assert result.returncode == 1
+        content = output_file.read_text()
+        assert "has_failures=true" in content
+        assert "failed_count=1" in content
+        assert "testorg/broken-repo" in content
+
+    def test_inaccessible_reported_in_output(self, tmp_path):
+        data = {"org": "testorg", "repos": ["private-1", "private-2"]}
+        with open(tmp_path / "inaccessible-testorg.yaml", "w") as f:
+            yaml.dump(data, f)
+        output_file = tmp_path / "github_output"
+        output_file.touch()
+        env = {**os.environ, "GITHUB_OUTPUT": str(output_file)}
+        result = subprocess.run(
+            [sys.executable, self.SCRIPT, "--runner-dir", str(tmp_path)],
+            capture_output=True, text=True, env=env,
+        )
+        assert result.returncode == 0
+        content = output_file.read_text()
+        assert "inaccessible_count=2" in content
+
+    def test_no_github_output_still_works(self, tmp_path):
+        env = {k: v for k, v in os.environ.items() if k != "GITHUB_OUTPUT"}
+        result = subprocess.run(
+            [sys.executable, self.SCRIPT, "--runner-dir", str(tmp_path)],
+            capture_output=True, text=True, env=env,
+        )
+        assert result.returncode == 0
