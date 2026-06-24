@@ -43,7 +43,7 @@ def main() -> int:
     if summary["inaccessible_count"] > 0:
         print(f"Inaccessible repos (token lacks access): {summary['inaccessible_count']}")
         for f in summary["inaccessible_files"]:
-            print(f"  {f}")
+            print(open(f).read())
 
     output_lines = [
         f"inaccessible_count={summary['inaccessible_count']}",
@@ -56,7 +56,7 @@ def main() -> int:
     if summary["has_failures"]:
         print(f"Some repos failed assessment ({summary['failed_count']}):")
         for f in summary["failed_files"]:
-            print(f"  {f}")
+            print(open(f).read())
         return 1
 
     return 0
