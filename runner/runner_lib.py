@@ -383,3 +383,38 @@ def validate_token() -> bool:
     except requests.RequestException as e:
         print(f"ERROR: Failed to validate GH_TOKEN: {e}", file=sys.stderr)
         return False
+
+
+def collect_summary(runner_dir: Path) -> dict:
+    """Read failed/inaccessible YAML files and return a structured summary."""
+    failed_files = sorted(runner_dir.glob("failed-*.yaml"))
+    inaccessible_files = sorted(runner_dir.glob("inaccessible-*.yaml"))
+
+    failed_repos_list = []
+    for f in failed_files:
+        with open(f) as fh:
+            data = yaml.safe_load(fh)
+        org = data.get("org", "?")
+        for repo in data.get("repos") or []:
+            failed_repos_list.append(f"{org}/{repo}")
+
+    inaccessible_count = 0
+    for f in inaccessible_files:
+        with open(f) as fh:
+            data = yaml.safe_load(fh)
+        inaccessible_count += len(data.get("repos") or [])
+
+    failed_count = len(failed_repos_list)
+    truncated = failed_repos_list[:20]
+    repos_str = ", ".join(truncated)
+    if failed_count > 20:
+        repos_str += f" ... and {failed_count - 20} more"
+
+    return {
+        "has_failures": failed_count > 0,
+        "failed_count": failed_count,
+        "failed_repos": repos_str,
+        "inaccessible_count": inaccessible_count,
+        "failed_files": failed_files,
+        "inaccessible_files": inaccessible_files,
+    }
