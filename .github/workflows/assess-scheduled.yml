@@ -82,6 +82,11 @@ jobs:
           git config credential.helper store
           echo "https://x-access-token:${GH_TOKEN}@github.com" > ~/.git-credentials
 
+      - name: Validate GH_TOKEN
+        env:
+          GH_TOKEN: ${{ secrets.GH_TOKEN }}
+        run: python3 runner/collect_summary.py --validate-token
+
       - name: Run assessments
         env:
           GH_TOKEN: ${{ secrets.GH_TOKEN }}
@@ -98,39 +103,10 @@ jobs:
               --retries 1
           fi
 
-      - name: Collect failure summary
+      - name: Collect result summary
         if: always()
         id: summary
-        run: |
-          files=$(ls runner/failed-*.yaml 2>/dev/null || true)
-          if [ -n "$files" ]; then
-            repos=$(python3 -c "
-          import yaml, glob, sys
-          repos = []
-          for f in glob.glob('runner/failed-*.yaml'):
-              data = yaml.safe_load(open(f))
-              org = data.get('org', '?')
-              for r in (data.get('repos') or []):
-                  repos.append(f'{org}/{r}')
-          print(', '.join(repos[:20]))
-          if len(repos) > 20:
-              print(f'... and {len(repos)-20} more', file=sys.stderr)
-          ")
-            count=$(python3 -c "
-          import yaml, glob
-          print(sum(len((yaml.safe_load(open(f)).get('repos') or [])) for f in glob.glob('runner/failed-*.yaml')))
-          ")
-            echo "has_failures=true" >> $GITHUB_OUTPUT
-            echo "failed_count=$count" >> $GITHUB_OUTPUT
-            echo "failed_repos=$repos" >> $GITHUB_OUTPUT
-            echo "Some repos failed assessment:"
-            cat $files
-            exit 1
-          else
-            echo "has_failures=false" >> $GITHUB_OUTPUT
-            echo "failed_count=0" >> $GITHUB_OUTPUT
-            echo "failed_repos=" >> $GITHUB_OUTPUT
-          fi
+        run: python3 runner/collect_summary.py
 
       - name: Commit failed/inaccessible repos YAML (if any)
         if: always()
