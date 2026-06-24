@@ -3,6 +3,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
@@ -358,3 +359,27 @@ def write_failed_repos(path: Path, org: str, repos: List[str]) -> None:
     with open(path, "w") as f:
         f.write(f"# Failed repos from {datetime.now(timezone.utc).isoformat()}\n")
         yaml.dump(data, f, default_flow_style=False)
+
+
+def validate_token() -> bool:
+    """Check if GH_TOKEN is set and valid by calling the /user endpoint."""
+    token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
+    if not token:
+        print("ERROR: GH_TOKEN is not set.", file=sys.stderr)
+        return False
+    try:
+        resp = requests.get(
+            "https://api.github.com/user",
+            headers={
+                "Authorization": f"Bearer {token}",
+                "Accept": "application/vnd.github+json",
+            },
+            timeout=15,
+        )
+        if resp.status_code != 200:
+            print(f"ERROR: GH_TOKEN is invalid or expired (HTTP {resp.status_code}).", file=sys.stderr)
+            return False
+        return True
+    except requests.RequestException as e:
+        print(f"ERROR: Failed to validate GH_TOKEN: {e}", file=sys.stderr)
+        return False
