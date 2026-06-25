@@ -1,10 +1,11 @@
+import subprocess
 import sys
 from pathlib import Path
 from unittest.mock import patch, MagicMock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "runner"))
 
-from runner_lib import AssessmentResult, check_repo_access, run_batch
+from runner_lib import AssessmentResult, assess_repo, check_repo_access, run_batch
 
 
 class TestAssessmentResult:
@@ -80,15 +81,89 @@ class TestCheckRepoAccess:
             assert "Authorization" not in headers
 
 
+class TestAssessRepo:
+    def test_auth_forbidden(self, tmp_path):
+        with patch("runner_lib.check_repo_access", return_value="forbidden"):
+            result = assess_repo("myorg", "secret-repo", tmp_path)
+        assert isinstance(result, AssessmentResult)
+        assert result.status == "skipped"
+        assert result.category == "auth_forbidden"
+        assert result.repo == "secret-repo"
+
+    def test_auth_not_found(self, tmp_path):
+        with patch("runner_lib.check_repo_access", return_value="not_found"):
+            result = assess_repo("myorg", "gone-repo", tmp_path)
+        assert result.status == "skipped"
+        assert result.category == "auth_not_found"
+
+    def test_clone_failure(self, tmp_path):
+        err = subprocess.CalledProcessError(128, "git", stderr=b"fatal: repo not found\n")
+        with patch("runner_lib.check_repo_access", return_value="accessible"), \
+             patch("runner_lib.subprocess.run", side_effect=err):
+            result = assess_repo("myorg", "bad-repo", tmp_path)
+        assert result.status == "failed"
+        assert result.category == "clone_failure"
+        assert "fatal: repo not found" in result.message
+
+    def test_clone_timeout(self, tmp_path):
+        err = subprocess.TimeoutExpired("git", 120)
+        with patch("runner_lib.check_repo_access", return_value="accessible"), \
+             patch("runner_lib.subprocess.run", side_effect=err):
+            result = assess_repo("myorg", "slow-repo", tmp_path)
+        assert result.status == "failed"
+        assert result.category == "clone_failure"
+        assert "timed out" in result.message.lower()
+
+    def test_clone_failure_message_capped_at_500(self, tmp_path):
+        long_stderr = b"x" * 1000
+        err = subprocess.CalledProcessError(128, "git", stderr=long_stderr)
+        with patch("runner_lib.check_repo_access", return_value="accessible"), \
+             patch("runner_lib.subprocess.run", side_effect=err):
+            result = assess_repo("myorg", "bad-repo", tmp_path)
+        assert len(result.message) <= 500
+
+    def test_container_failure(self, tmp_path):
+        # Simplified test: first call (git clone) succeeds, second call (git rev-parse) succeeds,
+        # third call (podman run) fails
+        call_count = {"n": 0}
+
+        def mock_run(*args, **kwargs):
+            call_count["n"] += 1
+            if call_count["n"] == 1:
+                # git clone succeeds
+                return MagicMock(returncode=0)
+            if call_count["n"] == 2:
+                # git rev-parse HEAD succeeds
+                m = MagicMock()
+                m.returncode = 0
+                m.stdout = b"abc123\n"
+                return m
+            # podman run fails
+            raise subprocess.CalledProcessError(1, "podman", stderr=b"container crashed\n")
+
+        with patch("runner_lib.check_repo_access", return_value="accessible"), \
+             patch("runner_lib.subprocess.run", side_effect=mock_run), \
+             patch("runner_lib.subprocess.check_output", return_value=b"1000\n"), \
+             patch("runner_lib._prior_commit_hash", return_value=None):
+            result = assess_repo("myorg", "crash-repo", tmp_path)
+        assert result.status == "failed"
+        assert result.category == "container_failure"
+        assert "container crashed" in result.message
+
+
 class TestRunBatchInaccessible:
     def test_inaccessible_repos_separated(self, tmp_path):
         with patch("runner_lib.assess_repo") as mock_assess:
-            mock_assess.side_effect = lambda org, repo, out: {
-                "accessible": str(tmp_path / "result.json"),
-                "private": "skipped:inaccessible",
-            }[repo]
+            def side_effect(org, repo, out):
+                if repo == "accessible":
+                    return AssessmentResult(repo=repo, status="succeeded", category="",
+                                           message="", output_path=str(tmp_path / "result.json"))
+                return AssessmentResult(repo=repo, status="skipped", category="auth_forbidden",
+                                       message="HTTP 403", output_path="")
 
-            succeeded, failed, inaccessible = run_batch(
+            mock_assess.side_effect = side_effect
+
+            succeeded, failed, inaccessible, results = run_batch(
                 org="myorg",
                 repos=["accessible", "private"],
                 output_dir=tmp_path,
@@ -99,6 +174,7 @@ class TestRunBatchInaccessible:
             assert succeeded == ["accessible"]
             assert failed == []
             assert inaccessible == ["private"]
+            assert len(results) == 2
 
     def test_inaccessible_repos_not_retried(self, tmp_path):
         call_count = {"private": 0}
@@ -106,11 +182,13 @@ class TestRunBatchInaccessible:
         def side_effect(org, repo, out):
             if repo == "private":
                 call_count["private"] += 1
-                return "skipped:inaccessible"
-            return str(tmp_path / "result.json")
+                return AssessmentResult(repo=repo, status="skipped", category="auth_forbidden",
+                                       message="HTTP 403", output_path="")
+            return AssessmentResult(repo=repo, status="succeeded", category="",
+                                   message="", output_path=str(tmp_path / "result.json"))
 
         with patch("runner_lib.assess_repo", side_effect=side_effect):
-            _, _, inaccessible = run_batch(
+            _, _, inaccessible, _ = run_batch(
                 org="myorg",
                 repos=["private"],
                 output_dir=tmp_path,
@@ -120,3 +198,27 @@ class TestRunBatchInaccessible:
 
             assert inaccessible == ["private"]
             assert call_count["private"] == 1
+
+    def test_failed_repos_retried(self, tmp_path):
+        call_count = {"flaky": 0}
+
+        def side_effect(org, repo, out):
+            call_count["flaky"] += 1
+            if call_count["flaky"] == 1:
+                return AssessmentResult(repo=repo, status="failed", category="clone_failure",
+                                       message="network blip", output_path="")
+            return AssessmentResult(repo=repo, status="succeeded", category="",
+                                   message="", output_path=str(tmp_path / "result.json"))
+
+        with patch("runner_lib.assess_repo", side_effect=side_effect):
+            succeeded, failed, _, _ = run_batch(
+                org="myorg",
+                repos=["flaky"],
+                output_dir=tmp_path,
+                workers=1,
+                retries=1,
+            )
+
+            assert succeeded == ["flaky"]
+            assert failed == []
+            assert call_count["flaky"] == 2

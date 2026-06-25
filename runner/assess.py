@@ -85,11 +85,11 @@ def process_org(org, repos, exclusions, args, runner_lib):
 
     if not repos:
         print(f"No repos to assess for {org}. Skipping.")
-        return 0, 0, 0
+        return 0, 0, 0, []
 
     print(f"\nAssessing {len(repos)} repos in {org} with {args.workers} workers...")
 
-    succeeded, failed, inaccessible = run_batch(
+    succeeded, failed, inaccessible, results = run_batch(
         org=org,
         repos=repos,
         output_dir=args.output_dir,
@@ -114,7 +114,7 @@ def process_org(org, repos, exclusions, args, runner_lib):
     elif inaccessible_path.exists():
         inaccessible_path.unlink()
 
-    return len(succeeded), len(failed), len(inaccessible)
+    return len(succeeded), len(failed), len(inaccessible), results
 
 
 def main():
@@ -122,6 +122,7 @@ def main():
 
     sys.path.insert(0, str(SCRIPT_DIR))
     from runner_lib import (
+        AssessmentResult,
         SchemaError,
         load_repos_from_file,
         load_exclusions,
@@ -150,7 +151,7 @@ def main():
             except SchemaError as exc:
                 print(f"ERROR: {exc}", file=sys.stderr)
                 sys.exit(2)
-            s, f, i = process_org(org, repos, exclusions, args, runner_lib)
+            s, f, i, _ = process_org(org, repos, exclusions, args, runner_lib)
             total_succeeded += s
             total_failed += f
             total_inaccessible += i
@@ -162,7 +163,7 @@ def main():
         default_yaml = SCRIPT_DIR / "repos.yaml"
         if default_yaml.exists():
             exclusions = load_exclusions(default_yaml)
-        s, f, i = process_org(org, repos, exclusions, args, runner_lib)
+        s, f, i, _ = process_org(org, repos, exclusions, args, runner_lib)
         total_succeeded += s
         total_failed += f
         total_inaccessible += i

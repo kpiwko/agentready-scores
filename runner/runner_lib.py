@@ -195,14 +195,18 @@ def _prior_commit_hash(latest_json: Path) -> Optional[str]:
         return None
 
 
-def assess_repo(org: str, repo: str, output_dir: Path) -> str:
+def assess_repo(org: str, repo: str, output_dir: Path) -> AssessmentResult:
     """
     Clone repo, run agentready container, extract JSON, write to submissions dir.
-    Returns the path of the assessment JSON written, or raises on failure.
-    Returns "skipped:inaccessible" when the token cannot reach the repo.
+    Always returns an AssessmentResult — never raises.
     """
-    if not check_repo_access(org, repo):
-        return "skipped:inaccessible"
+    access = check_repo_access(org, repo)
+    if access == "forbidden":
+        return AssessmentResult(repo=repo, status="skipped", category="auth_forbidden",
+                                message="HTTP 403 — token lacks access", output_path="")
+    if access == "not_found":
+        return AssessmentResult(repo=repo, status="skipped", category="auth_not_found",
+                                message="HTTP 404 — repo not found or network error", output_path="")
 
     repo_submissions_dir = output_dir / org / repo
     repo_submissions_dir.mkdir(parents=True, exist_ok=True)
@@ -213,81 +217,95 @@ def assess_repo(org: str, repo: str, output_dir: Path) -> str:
         output_tmp.mkdir()
 
         # Shallow clone
-        subprocess.run(
-            [
-                "git", "clone", "--depth=1",
-                f"https://github.com/{org}/{repo}.git",
-                str(clone_dir),
-            ],
-            check=True,
-            capture_output=True,
-            timeout=120,
-        )
+        try:
+            subprocess.run(
+                [
+                    "git", "clone", "--depth=1",
+                    f"https://github.com/{org}/{repo}.git",
+                    str(clone_dir),
+                ],
+                check=True,
+                capture_output=True,
+                timeout=120,
+            )
+        except subprocess.CalledProcessError as e:
+            stderr = (e.stderr or b"").decode(errors="replace")[:500]
+            return AssessmentResult(repo=repo, status="failed", category="clone_failure",
+                                    message=stderr, output_path="")
+        except subprocess.TimeoutExpired:
+            return AssessmentResult(repo=repo, status="failed", category="clone_failure",
+                                    message="git clone timed out after 120s", output_path="")
 
-        # Commit hash pre-check — skip if HEAD matches the last assessed commit
-        # Empty repos (no commits) have no HEAD; skip them gracefully.
+        # Commit hash pre-check
         head_result = subprocess.run(
             ["git", "-C", str(clone_dir), "rev-parse", "HEAD"],
             capture_output=True,
             timeout=10,
         )
         if head_result.returncode != 0:
-            return "skipped:empty"
+            return AssessmentResult(repo=repo, status="skipped", category="empty",
+                                    message="repo has no commits", output_path="")
         head_hash = head_result.stdout.decode().strip()
         existing_latest = repo_submissions_dir / "assessment-latest.json"
         prior_hash = _prior_commit_hash(existing_latest)
         if prior_hash and head_hash == prior_hash:
-            return "skipped:unchanged"
+            return AssessmentResult(repo=repo, status="skipped", category="unchanged",
+                                    message=f"HEAD {head_hash[:8]} matches prior assessment",
+                                    output_path="")
 
         uid = subprocess.check_output(["id", "-u"]).decode().strip()
         gid = subprocess.check_output(["id", "-g"]).decode().strip()
 
         # Run agentready container
-        subprocess.run(
-            [
-                "podman", "run", "--rm",
-                "--user", f"{uid}:{gid}",
-                "--userns=keep-id",
-                "-e", "GIT_CONFIG_COUNT=1",
-                "-e", "GIT_CONFIG_KEY_0=safe.directory",
-                "-e", "GIT_CONFIG_VALUE_0=/repo",
-                "-v", f"{clone_dir}:/repo:ro,z",
-                "-v", f"{output_tmp}:/reports:z",
-                "ghcr.io/ambient-code/agentready:latest",
-                "assess", "/repo", "--output-dir", "/reports",
-            ],
-            check=True,
-            capture_output=True,
-            timeout=600,
-        )
+        try:
+            subprocess.run(
+                [
+                    "podman", "run", "--rm",
+                    "--user", f"{uid}:{gid}",
+                    "--userns=keep-id",
+                    "-e", "GIT_CONFIG_COUNT=1",
+                    "-e", "GIT_CONFIG_KEY_0=safe.directory",
+                    "-e", "GIT_CONFIG_VALUE_0=/repo",
+                    "-v", f"{clone_dir}:/repo:ro,z",
+                    "-v", f"{output_tmp}:/reports:z",
+                    "ghcr.io/ambient-code/agentready:latest",
+                    "assess", "/repo", "--output-dir", "/reports",
+                ],
+                check=True,
+                capture_output=True,
+                timeout=600,
+            )
+        except subprocess.CalledProcessError as e:
+            stderr = (e.stderr or b"").decode(errors="replace")[:500]
+            return AssessmentResult(repo=repo, status="failed", category="container_failure",
+                                    message=stderr, output_path="")
+        except subprocess.TimeoutExpired:
+            return AssessmentResult(repo=repo, status="failed", category="container_failure",
+                                    message="podman run timed out after 600s", output_path="")
 
-        # Find timestamped assessment JSONs only (exclude symlinks like assessment-latest.json)
+        # Find timestamped assessment JSONs only (exclude symlinks)
         all_json = glob.glob(str(output_tmp / "assessment-*.json"))
         json_files = [f for f in all_json if not os.path.islink(f)]
         if not json_files:
-            # Fall back to resolving symlinks if no plain files found
             json_files = [str(Path(f).resolve()) for f in all_json if os.path.islink(f)]
         if not json_files:
-            raise FileNotFoundError(
-                f"No assessment JSON found in agentready output for {repo}"
-            )
+            return AssessmentResult(repo=repo, status="failed", category="output_missing",
+                                    message="no assessment JSON found in container output",
+                                    output_path="")
 
-        # Take the most recent timestamped file
         json_files.sort()
-        src_json = Path(json_files[-1])
-        # Always use the real filename (resolve symlinks)
-        src_json = src_json.resolve()
+        src_json = Path(json_files[-1]).resolve()
 
         dest_json = repo_submissions_dir / src_json.name
         shutil.copy2(src_json, dest_json)
 
-        # Create/update the assessment-latest.json symlink pointing to the timestamped file
         symlink = repo_submissions_dir / "assessment-latest.json"
         if symlink.exists() or symlink.is_symlink():
             symlink.unlink()
         symlink.symlink_to(src_json.name)
 
-        return str(dest_json)
+        return AssessmentResult(repo=repo, status="succeeded", category="",
+                                message="", output_path=str(dest_json))
 
 
 def run_batch(
@@ -296,15 +314,15 @@ def run_batch(
     output_dir: Path,
     workers: int,
     retries: int,
-) -> Tuple[List[str], List[str], List[str]]:
+) -> Tuple[List[str], List[str], List[str], List[AssessmentResult]]:
     """
-    Run assessments concurrently. Returns (succeeded, failed, inaccessible).
-    Inaccessible repos (token lacks access) are separated on the first attempt
-    and never retried. Only assessment failures are retried.
+    Run assessments concurrently.
+    Returns (succeeded, failed, inaccessible, all_results).
     """
     succeeded = []
     inaccessible = []
     failed = list(repos)
+    all_results: List[AssessmentResult] = []
 
     for attempt in range(retries + 1):
         if not failed:
@@ -324,21 +342,28 @@ def run_batch(
                 repo = futures[future]
                 try:
                     result = future.result()
-                    if result == "skipped:inaccessible":
-                        print(f"  🔒 {org}/{repo} — inaccessible (private or token lacks access)")
-                        inaccessible.append(repo)
-                    elif result == "skipped:empty":
-                        print(f"  ⏭  {org}/{repo} — empty repo, skipped")
-                    elif result == "skipped:unchanged":
-                        print(f"  ⏭  {org}/{repo} — unchanged, skipped")
-                    else:
-                        print(f"  ✓ {org}/{repo} → {result}")
+                    all_results.append(result)
+                    if result.status == "succeeded":
+                        print(f"  ✓ {org}/{repo} → {result.output_path}")
                         succeeded.append(repo)
+                    elif result.status == "skipped":
+                        if result.category in ("auth_forbidden", "auth_not_found"):
+                            print(f"  🔒 {org}/{repo} — {result.message}")
+                            inaccessible.append(repo)
+                        else:
+                            print(f"  ⏭  {org}/{repo} — {result.category}: {result.message}")
+                    else:
+                        print(f"  ✗ {org}/{repo} — {result.category}: {result.message}")
+                        failed.append(repo)
                 except Exception as e:
                     print(f"  ✗ {org}/{repo}: {e}")
+                    all_results.append(AssessmentResult(
+                        repo=repo, status="failed", category="clone_failure",
+                        message=str(e)[:500], output_path="",
+                    ))
                     failed.append(repo)
 
-    return succeeded, failed, inaccessible
+    return succeeded, failed, inaccessible, all_results
 
 
 def commit_results(repo_root: Path, org: str, repos: List[str]) -> None:
