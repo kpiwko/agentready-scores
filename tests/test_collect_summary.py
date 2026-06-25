@@ -4,10 +4,12 @@ from unittest.mock import patch, MagicMock
 import yaml
 import subprocess
 import os
+import json
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "runner"))
 
 from runner_lib import validate_token, collect_summary
+from collect_summary import emit_gha_annotations
 
 
 class TestValidateToken:
@@ -151,3 +153,74 @@ class TestCollectSummaryCLI:
             capture_output=True, text=True, env=env,
         )
         assert result.returncode == 0
+
+
+class TestEmitGhaAnnotations:
+    def _write_errors(self, path, org, errors):
+        data = {"org": org, "timestamp": "2026-01-01T00:00:00Z", "errors": errors}
+        with open(path, "w") as f:
+            json.dump(data, f)
+
+    def test_failure_emits_error(self, tmp_path, capsys):
+        self._write_errors(tmp_path / "errors-myorg.json", "myorg", [
+            {"repo": "bad-repo", "status": "failed", "category": "clone_failure",
+             "message": "fatal: repository not found"},
+        ])
+        emit_gha_annotations(tmp_path)
+        out = capsys.readouterr().out
+        assert "::error title=clone_failure::myorg/bad-repo: fatal: repository not found" in out
+
+    def test_auth_forbidden_emits_warning(self, tmp_path, capsys):
+        self._write_errors(tmp_path / "errors-myorg.json", "myorg", [
+            {"repo": "secret-repo", "status": "skipped", "category": "auth_forbidden",
+             "message": "HTTP 403 — token lacks access"},
+        ])
+        emit_gha_annotations(tmp_path)
+        out = capsys.readouterr().out
+        assert "::warning title=auth_forbidden::myorg/secret-repo: HTTP 403" in out
+
+    def test_auth_not_found_emits_warning(self, tmp_path, capsys):
+        self._write_errors(tmp_path / "errors-myorg.json", "myorg", [
+            {"repo": "gone-repo", "status": "skipped", "category": "auth_not_found",
+             "message": "HTTP 404"},
+        ])
+        emit_gha_annotations(tmp_path)
+        out = capsys.readouterr().out
+        assert "::warning title=auth_not_found::" in out
+
+    def test_empty_skip_no_annotation(self, tmp_path, capsys):
+        self._write_errors(tmp_path / "errors-myorg.json", "myorg", [
+            {"repo": "empty-repo", "status": "skipped", "category": "empty",
+             "message": "repo has no commits"},
+        ])
+        emit_gha_annotations(tmp_path)
+        out = capsys.readouterr().out
+        assert "::error" not in out
+        assert "::warning" not in out
+
+    def test_unchanged_skip_no_annotation(self, tmp_path, capsys):
+        self._write_errors(tmp_path / "errors-myorg.json", "myorg", [
+            {"repo": "stable-repo", "status": "skipped", "category": "unchanged",
+             "message": "HEAD matches prior"},
+        ])
+        emit_gha_annotations(tmp_path)
+        out = capsys.readouterr().out
+        assert "::error" not in out
+        assert "::warning" not in out
+
+    def test_no_error_files_is_noop(self, tmp_path, capsys):
+        emit_gha_annotations(tmp_path)
+        out = capsys.readouterr().out
+        assert out == ""
+
+    def test_multiple_orgs(self, tmp_path, capsys):
+        self._write_errors(tmp_path / "errors-orgA.json", "orgA", [
+            {"repo": "r1", "status": "failed", "category": "clone_failure", "message": "err1"},
+        ])
+        self._write_errors(tmp_path / "errors-orgB.json", "orgB", [
+            {"repo": "r2", "status": "failed", "category": "container_failure", "message": "err2"},
+        ])
+        emit_gha_annotations(tmp_path)
+        out = capsys.readouterr().out
+        assert "orgA/r1" in out
+        assert "orgB/r2" in out

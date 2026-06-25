@@ -8,7 +8,7 @@ from pathlib import Path
 SCRIPT_DIR = Path(__file__).parent
 sys.path.insert(0, str(SCRIPT_DIR))
 
-from runner_lib import validate_token, collect_summary
+from runner_lib import validate_token, collect_summary, load_error_details
 
 
 def write_github_output(lines: list[str]) -> None:
@@ -18,6 +18,23 @@ def write_github_output(lines: list[str]) -> None:
     with open(path, "a") as f:
         for line in lines:
             f.write(line + "\n")
+
+
+def emit_gha_annotations(runner_dir: Path) -> None:
+    """Read errors-*.json and emit ::error/::warning GHA annotations."""
+    entries = load_error_details(runner_dir)
+    for entry in entries:
+        org = entry.get("org", "?")
+        repo = entry.get("repo", "?")
+        status = entry.get("status", "")
+        category = entry.get("category", "")
+        message = entry.get("message", "")
+
+        if status == "failed":
+            print(f"::error title={category}::{org}/{repo}: {message}")
+        elif category in ("auth_forbidden", "auth_not_found"):
+            print(f"::warning title={category}::{org}/{repo}: {message}")
+        # empty and unchanged: no annotation
 
 
 def main() -> int:
@@ -39,6 +56,7 @@ def main() -> int:
         return 1
 
     summary = collect_summary(args.runner_dir)
+    emit_gha_annotations(args.runner_dir)
 
     if summary["inaccessible_count"] > 0:
         print(f"Inaccessible repos (token lacks access): {summary['inaccessible_count']}")
