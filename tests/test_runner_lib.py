@@ -1,3 +1,4 @@
+import json
 import subprocess
 import sys
 from pathlib import Path
@@ -5,7 +6,7 @@ from unittest.mock import patch, MagicMock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "runner"))
 
-from runner_lib import AssessmentResult, assess_repo, check_repo_access, run_batch
+from runner_lib import AssessmentResult, assess_repo, check_repo_access, run_batch, write_error_details, load_error_details
 
 
 class TestAssessmentResult:
@@ -222,3 +223,79 @@ class TestRunBatchInaccessible:
             assert succeeded == ["flaky"]
             assert failed == []
             assert call_count["flaky"] == 2
+
+
+class TestWriteErrorDetails:
+    def test_writes_only_non_succeeded(self, tmp_path):
+        results = [
+            AssessmentResult(repo="good", status="succeeded", category="", message="", output_path="/tmp/x.json"),
+            AssessmentResult(repo="bad", status="failed", category="clone_failure", message="fatal: not found", output_path=""),
+            AssessmentResult(repo="skip", status="skipped", category="empty", message="no commits", output_path=""),
+        ]
+        out = tmp_path / "errors-testorg.json"
+        write_error_details(out, "testorg", results)
+        data = json.loads(out.read_text())
+        assert data["org"] == "testorg"
+        assert "timestamp" in data
+        assert len(data["errors"]) == 2
+        repos = [e["repo"] for e in data["errors"]]
+        assert "bad" in repos
+        assert "skip" in repos
+        assert "good" not in repos
+
+    def test_error_entry_fields(self, tmp_path):
+        results = [
+            AssessmentResult(repo="bad", status="failed", category="container_failure",
+                             message="OOM killed", output_path=""),
+        ]
+        out = tmp_path / "errors-org.json"
+        write_error_details(out, "org", results)
+        data = json.loads(out.read_text())
+        entry = data["errors"][0]
+        assert entry["repo"] == "bad"
+        assert entry["status"] == "failed"
+        assert entry["category"] == "container_failure"
+        assert entry["message"] == "OOM killed"
+
+    def test_all_succeeded_writes_empty_errors(self, tmp_path):
+        results = [
+            AssessmentResult(repo="good", status="succeeded", category="", message="", output_path="/tmp/x.json"),
+        ]
+        out = tmp_path / "errors-org.json"
+        write_error_details(out, "org", results)
+        data = json.loads(out.read_text())
+        assert data["errors"] == []
+
+    def test_empty_results_writes_empty_errors(self, tmp_path):
+        out = tmp_path / "errors-org.json"
+        write_error_details(out, "org", [])
+        data = json.loads(out.read_text())
+        assert data["errors"] == []
+
+
+class TestLoadErrorDetails:
+    def test_reads_multiple_files(self, tmp_path):
+        (tmp_path / "errors-orgA.json").write_text(json.dumps({
+            "org": "orgA", "timestamp": "2026-01-01T00:00:00Z",
+            "errors": [{"repo": "r1", "status": "failed", "category": "clone_failure", "message": "err"}],
+        }))
+        (tmp_path / "errors-orgB.json").write_text(json.dumps({
+            "org": "orgB", "timestamp": "2026-01-01T00:00:00Z",
+            "errors": [{"repo": "r2", "status": "skipped", "category": "empty", "message": "no commits"}],
+        }))
+        entries = load_error_details(tmp_path)
+        assert len(entries) == 2
+        orgs = {e["org"] for e in entries}
+        assert orgs == {"orgA", "orgB"}
+
+    def test_no_files_returns_empty(self, tmp_path):
+        entries = load_error_details(tmp_path)
+        assert entries == []
+
+    def test_each_entry_includes_org(self, tmp_path):
+        (tmp_path / "errors-myorg.json").write_text(json.dumps({
+            "org": "myorg", "timestamp": "2026-01-01T00:00:00Z",
+            "errors": [{"repo": "r1", "status": "failed", "category": "clone_failure", "message": "err"}],
+        }))
+        entries = load_error_details(tmp_path)
+        assert entries[0]["org"] == "myorg"

@@ -457,3 +457,37 @@ def collect_summary(runner_dir: Path) -> dict:
         "failed_files": failed_files,
         "inaccessible_files": inaccessible_files,
     }
+
+
+def write_error_details(path: Path, org: str, results: list) -> None:
+    """Write error details JSON for non-succeeded assessment results."""
+    errors = [
+        {
+            "repo": r.repo,
+            "status": r.status,
+            "category": r.category,
+            "message": r.message,
+        }
+        for r in results
+        if r.status != "succeeded"
+    ]
+    data = {
+        "org": org,
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "errors": errors,
+    }
+    with open(path, "w") as f:
+        json.dump(data, f, indent=2)
+
+
+def load_error_details(runner_dir: Path) -> list:
+    """Read all errors-*.json files and return a flat list of error entries."""
+    entries = []
+    for path in sorted(runner_dir.glob("errors-*.json")):
+        with open(path) as f:
+            data = json.load(f)
+        org = data.get("org", "?")
+        for entry in data.get("errors", []):
+            entry["org"] = org
+            entries.append(entry)
+    return entries

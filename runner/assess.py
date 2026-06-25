@@ -74,6 +74,7 @@ def process_org(org, repos, exclusions, args, runner_lib):
     run_batch = runner_lib["run_batch"]
     commit_results = runner_lib["commit_results"]
     write_failed_repos = runner_lib["write_failed_repos"]
+    write_error_details_fn = runner_lib["write_error_details"]
 
     if not repos:
         print(f"No repos listed for {org}, discovering all public repos...")
@@ -114,6 +115,9 @@ def process_org(org, repos, exclusions, args, runner_lib):
     elif inaccessible_path.exists():
         inaccessible_path.unlink()
 
+    errors_path = SCRIPT_DIR / f"errors-{org}.json"
+    write_error_details_fn(errors_path, org, results)
+
     return len(succeeded), len(failed), len(inaccessible), results
 
 
@@ -130,6 +134,7 @@ def main():
         run_batch,
         commit_results,
         write_failed_repos,
+        write_error_details,
     )
 
     runner_lib = {
@@ -138,6 +143,7 @@ def main():
         "run_batch": run_batch,
         "commit_results": commit_results,
         "write_failed_repos": write_failed_repos,
+        "write_error_details": write_error_details,
     }
 
     total_succeeded = total_failed = total_inaccessible = 0
