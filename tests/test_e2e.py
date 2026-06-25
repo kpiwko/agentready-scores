@@ -1,0 +1,36 @@
+import os
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "runner"))
+
+from runner_lib import AssessmentResult, assess_repo
+
+
+@pytest.mark.e2e
+class TestE2EPipeline:
+    """Full pipeline tests — require podman, GH_TOKEN in env, and --run-e2e flag."""
+
+    @pytest.fixture(autouse=True)
+    def _require_token(self):
+        if not os.environ.get("GH_TOKEN"):
+            pytest.skip("GH_TOKEN not set — run direnv allow or export it manually")
+
+    def test_successful_assessment(self, tmp_path):
+        """Assess a known small public repo end-to-end."""
+        result = assess_repo("redhat-community-ai-tools", "agentready", tmp_path)
+        assert isinstance(result, AssessmentResult)
+        assert result.status == "succeeded", f"Expected succeeded, got {result.status}: {result.message}"
+        assert result.output_path != ""
+        assert Path(result.output_path).exists()
+        latest = tmp_path / "redhat-community-ai-tools" / "agentready" / "assessment-latest.json"
+        assert latest.is_symlink()
+
+    def test_nonexistent_repo(self, tmp_path):
+        """A repo that doesn't exist should be skipped with auth_not_found."""
+        result = assess_repo("redhat-community-ai-tools", "this-repo-does-not-exist-xyz-999", tmp_path)
+        assert isinstance(result, AssessmentResult)
+        assert result.status == "skipped"
+        assert result.category in ("auth_not_found", "auth_forbidden")
