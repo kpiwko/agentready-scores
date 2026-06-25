@@ -1,3 +1,4 @@
+import dataclasses
 import glob
 import json
 import os
@@ -16,6 +17,15 @@ import yaml
 
 class SchemaError(ValueError):
     """Raised when a repos YAML file fails schema validation."""
+
+
+@dataclasses.dataclass
+class AssessmentResult:
+    repo: str
+    status: str
+    category: str
+    message: str
+    output_path: str
 
 
 def _validate_repos_yaml(data: dict, path: Path) -> None:
@@ -152,8 +162,8 @@ def discover_org_repos(org: str) -> List[str]:
 discover_prod_repos = discover_org_repos
 
 
-def check_repo_access(org: str, repo: str) -> bool:
-    """Return True if the configured GH token can reach the repo, False otherwise."""
+def check_repo_access(org: str, repo: str) -> str:
+    """Return 'accessible', 'forbidden', or 'not_found'."""
     token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
     headers = {"Accept": "application/vnd.github.v3+json"}
     if token:
@@ -164,9 +174,13 @@ def check_repo_access(org: str, repo: str) -> bool:
             headers=headers,
             timeout=15,
         )
-        return resp.status_code == 200
+        if resp.status_code == 200:
+            return "accessible"
+        if resp.status_code == 403:
+            return "forbidden"
+        return "not_found"
     except requests.RequestException:
-        return False
+        return "not_found"
 
 
 def _prior_commit_hash(latest_json: Path) -> Optional[str]:
