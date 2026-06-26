@@ -16,21 +16,21 @@ class TestE2EPipeline:
     @pytest.fixture(autouse=True)
     def _require_token(self):
         if not os.environ.get("GH_TOKEN"):
-            pytest.skip("GH_TOKEN not set — run direnv allow or export it manually")
+            pytest.skip("GH_TOKEN not set — copy env.example to .env, fill in token, run direnv allow")
 
     def test_successful_assessment(self, tmp_path):
         """Assess a known small public repo end-to-end."""
-        result = assess_repo("redhat-community-ai-tools", "agentready", tmp_path)
+        result = assess_repo("konflux-ci", "build-definitions", tmp_path)
         assert isinstance(result, AssessmentResult)
         assert result.status == "succeeded", f"Expected succeeded, got {result.status}: {result.message}"
         assert result.output_path != ""
         assert Path(result.output_path).exists()
-        latest = tmp_path / "redhat-community-ai-tools" / "agentready" / "assessment-latest.json"
+        latest = tmp_path / "konflux-ci" / "build-definitions" / "assessment-latest.json"
         assert latest.is_symlink()
 
     def test_nonexistent_repo(self, tmp_path):
         """A repo that doesn't exist should be skipped with auth_not_found."""
-        result = assess_repo("redhat-community-ai-tools", "this-repo-does-not-exist-xyz-999", tmp_path)
+        result = assess_repo("konflux-ci", "this-repo-does-not-exist-xyz-999", tmp_path)
         assert isinstance(result, AssessmentResult)
         assert result.status == "skipped"
         assert result.category in ("auth_not_found", "auth_forbidden"), \
