@@ -13,49 +13,81 @@ submissions/
 runner/
   assess.py        ← concurrent assessment runner (local + CI)
   runner_lib.py    ← core library (discovery, assessment, git commit)
+  collect_summary.py ← CI summary + GHA annotations
   requirements.txt
   orgs/
     example.yaml   ← copy and rename for each org you want to assess
     {org}.yaml     ← your org config (org name + optional exclude list)
-  tests/
-    test_runner_lib.py
+tests/
+  test_runner_lib.py
+  test_collect_summary.py
+  test_e2e.py      ← end-to-end tests (requires podman + GH_TOKEN)
+  conftest.py
 .github/workflows/
   assess-manual.yml    ← manual trigger with configurable inputs
   assess-scheduled.yml ← weekly cron for all orgs in runner/orgs/
 ```
 
+## Prerequisites
+
+- [uv](https://docs.astral.sh/uv/) — Python package manager
+- [just](https://just.systems/) — task runner (`brew install just`)
+- [direnv](https://direnv.net/) — automatic env loading (`brew install direnv`)
+- [podman](https://podman.io/) — container runtime (for assessments and e2e tests)
+
 ## Setup
 
 1. Copy `runner/orgs/example.yaml` → `runner/orgs/{your-org}.yaml` and fill in your org name
-2. Add repository secrets:
+2. Set up local secrets:
+   ```bash
+   cp env.example .env
+   # Edit .env — fill in your GH_TOKEN
+   direnv allow
+   ```
+3. Add repository secrets (for CI):
    - `GHCR_TOKEN` — token to pull the `ghcr.io/ambient-code/agentready` image
    - `GH_TOKEN` — GitHub token with `repo` read + `contents: write` access
-3. *(Optional)* Enable Slack failure notifications:
+4. *(Optional)* Enable Slack failure notifications:
    - Secret: `SLACK_WEBHOOK_URL` — your Slack incoming webhook URL
    - Variable: `SLACK_NOTIFICATIONS` = `true`
-4. Run the **Assess repos (manual)** workflow to generate your first assessments
-5. Point your DevLake AgentReady connection at this repo (`submissions/` path)
+5. Run the **Assess repos (manual)** workflow to generate your first assessments
+6. Point your DevLake AgentReady connection at this repo (`submissions/` path)
 
 ## Running Locally
 
+Run `just --list` to see all available recipes.
+
 ```bash
-cd agentready-scores
-pip install -r runner/requirements.txt
-
-export GH_TOKEN=<your-github-token>
-export GHCR_TOKEN=<your-ghcr-token>
-
 # Assess repos listed in an org YAML file
-python runner/assess.py --from-file runner/orgs/{your-org}.yaml
+just assess runner/orgs/{your-org}.yaml
 
 # Assess multiple orgs at once
-python runner/assess.py --from-file runner/orgs/*.yaml
+just assess runner/orgs/*.yaml
+
+# Assess all configured orgs
+just assess-all
 
 # Discover and assess ALL public repos in an org (no YAML needed)
-python runner/assess.py --org your-org-name
+just assess-org your-org-name
 
 # Re-run repos that failed a previous run
-python runner/assess.py --from-file runner/failed-{your-org}.yaml
+just assess-retry your-org-name
+
+# Validate your GH_TOKEN
+just validate-token
+```
+
+## Development
+
+```bash
+# Run unit tests
+just test
+
+# Run e2e tests (requires podman + GH_TOKEN in .env)
+just test-e2e
+
+# Run all tests (unit + e2e)
+just test-all
 ```
 
 ## Org YAML format
@@ -87,7 +119,7 @@ Both files use the same YAML format as org configs. On a fully clean run the cor
 **Re-run failures locally:**
 
 ```bash
-python runner/assess.py --from-file runner/failed-{your-org}.yaml
+just assess-retry {your-org}
 ```
 
 **Re-run failures via GitHub Actions:**
