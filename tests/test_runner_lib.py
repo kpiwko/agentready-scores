@@ -224,6 +224,34 @@ class TestRunBatchInaccessible:
             assert failed == []
             assert call_count["flaky"] == 2
 
+    def test_retry_deduplicates_results(self, tmp_path):
+        """When a repo fails then succeeds on retry, only the success result should appear in all_results."""
+        call_count = {"flaky": 0}
+
+        def side_effect(org, repo, out):
+            call_count["flaky"] += 1
+            if call_count["flaky"] == 1:
+                return AssessmentResult(repo=repo, status="failed", category="clone_failure",
+                                       message="network blip", output_path="")
+            return AssessmentResult(repo=repo, status="succeeded", category="",
+                                   message="", output_path=str(tmp_path / "result.json"))
+
+        with patch("runner_lib.assess_repo", side_effect=side_effect):
+            succeeded, failed, _, all_results = run_batch(
+                org="myorg",
+                repos=["flaky"],
+                output_dir=tmp_path,
+                workers=1,
+                retries=1,
+            )
+
+            assert succeeded == ["flaky"]
+            assert failed == []
+            # Only the final success result should appear in all_results
+            assert len(all_results) == 1
+            assert all_results[0].status == "succeeded"
+            assert all_results[0].repo == "flaky"
+
 
 class TestWriteErrorDetails:
     def test_writes_only_non_succeeded(self, tmp_path):

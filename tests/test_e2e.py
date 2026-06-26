@@ -33,4 +33,5 @@ class TestE2EPipeline:
         result = assess_repo("redhat-community-ai-tools", "this-repo-does-not-exist-xyz-999", tmp_path)
         assert isinstance(result, AssessmentResult)
         assert result.status == "skipped"
-        assert result.category in ("auth_not_found", "auth_forbidden")
+        assert result.category in ("auth_not_found", "auth_forbidden"), \
+            f"Expected auth skip, got {result.category}: {result.message}"

@@ -126,7 +126,6 @@ def main():
 
     sys.path.insert(0, str(SCRIPT_DIR))
     from runner_lib import (
-        AssessmentResult,
         SchemaError,
         load_repos_from_file,
         load_exclusions,

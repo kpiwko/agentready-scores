@@ -363,6 +363,12 @@ def run_batch(
                     ))
                     failed.append(repo)
 
+    # Deduplicate all_results by keeping only the last result per repo
+    seen = {}
+    for r in all_results:
+        seen[r.repo] = r
+    all_results = list(seen.values())
+
     return succeeded, failed, inaccessible, all_results
 
 
@@ -488,6 +494,5 @@ def load_error_details(runner_dir: Path) -> list:
             data = json.load(f)
         org = data.get("org", "?")
         for entry in data.get("errors", []):
-            entry["org"] = org
-            entries.append(entry)
+            entries.append({"org": org, **entry})
     return entries
