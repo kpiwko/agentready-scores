@@ -139,8 +139,8 @@ class TestAssessRepo:
                 m.returncode = 0
                 m.stdout = b"abc123\n"
                 return m
-            # podman run fails
-            raise subprocess.CalledProcessError(1, "podman", stderr=b"container crashed\n")
+            # podman run fails — text=True means stderr is a string
+            raise subprocess.CalledProcessError(1, "podman", stderr="container crashed\n")
 
         with patch("runner_lib.check_repo_access", return_value="accessible"), \
              patch("runner_lib.subprocess.run", side_effect=mock_run), \

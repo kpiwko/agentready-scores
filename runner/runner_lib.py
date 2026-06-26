@@ -268,11 +268,11 @@ def assess_repo(org: str, repo: str, output_dir: Path) -> AssessmentResult:
         uid = subprocess.check_output(["id", "-u"]).decode().strip()
         gid = subprocess.check_output(["id", "-g"]).decode().strip()
 
-        # Run agentready container
+        # Run agentready container — pipe "y" to auto-confirm large-repo prompt
         try:
             subprocess.run(
                 [
-                    "podman", "run", "--rm",
+                    "podman", "run", "-i", "--rm",
                     "--user", f"{uid}:{gid}",
                     "--userns=keep-id",
                     "-e", "GIT_CONFIG_COUNT=1",
@@ -283,12 +283,15 @@ def assess_repo(org: str, repo: str, output_dir: Path) -> AssessmentResult:
                     "ghcr.io/ambient-code/agentready:latest",
                     "assess", "/repo", "--output-dir", "/reports",
                 ],
+                input="y\n",
+                text=True,
                 check=True,
-                capture_output=True,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
                 timeout=600,
             )
         except subprocess.CalledProcessError as e:
-            stderr = (e.stderr or b"").decode(errors="replace")[:500]
+            stderr = (e.stderr or "")[:500]
             return AssessmentResult(repo=repo, status="failed", category="container_failure",
                                     message=stderr, output_path="")
         except subprocess.TimeoutExpired:
