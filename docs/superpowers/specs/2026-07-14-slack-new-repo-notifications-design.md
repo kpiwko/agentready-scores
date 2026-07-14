@@ -157,7 +157,18 @@ notify-new-repos:
           }
 ```
 
-Reuses the existing `SLACK_WEBHOOK_URL` secret and `SLACK_NOTIFICATIONS` variable — no new secrets or variables.
+### Configuration variables
+
+This feature reuses the two existing pieces of GitHub Actions configuration documented in `README.md` under "Notifications" — no new secret or variable is introduced.
+
+| Name | Kind | Purpose |
+|---|---|---|
+| `SLACK_WEBHOOK_URL` | Repository **secret** | The Slack Incoming Webhook URL that `slackapi/slack-github-action@v2` posts to. Created once, in Slack, by adding an Incoming Webhook integration to the target channel; the URL itself is the credential (anyone with it can post to that channel), which is why it's a secret rather than a variable. It is channel-specific — whichever channel the webhook was created for is where *every* Slack message from this repo lands, both failure alerts and (with this change) new-repo announcements, since both jobs reference the same `secrets.SLACK_WEBHOOK_URL`. |
+| `SLACK_NOTIFICATIONS` | Repository **variable** | A plain (non-secret) on/off flag, set to the literal string `'true'` to enable Slack notifications at all. It's a variable rather than a secret because it carries no sensitive value — it's config, not a credential. Referenced in workflow `if:` conditions as `vars.SLACK_NOTIFICATIONS == 'true'`. |
+
+**Decision: share the toggle.** `notify-new-repos` keys off the same `SLACK_NOTIFICATIONS` variable as the existing failure-notify job — turning Slack on enables both failure alerts and new-repo announcements together, and turning it off disables both. There is deliberately no independent per-notification-type switch. This was chosen over adding a second variable (e.g. `SLACK_NEW_REPO_NOTIFICATIONS`) to keep configuration surface at zero for this change — anyone who already has failure notifications turned on gets new-repo announcements automatically, with nothing to (re)configure.
+
+Both are configured today in the target repo's **Settings → Secrets and variables → Actions** (secrets and variables are separate tabs there).
 
 ---
 
@@ -165,6 +176,7 @@ Reuses the existing `SLACK_WEBHOOK_URL` secret and `SLACK_NOTIFICATIONS` variabl
 
 - **Detection runs unconditionally in shared code** (`process_org`), so `assess-manual.yml` runs will still produce `new-<org>.yaml` and a `has_new_repos` output. Only `assess-scheduled.yml` has a job that acts on it — manual runs never post to Slack.
 - **GHA info annotations fire on both workflows**, since `emit_gha_annotations()` runs unconditionally in the shared "Collect result summary" step used by both. This is intentional: annotations are low-noise and in-run-only, unlike a Slack message reaching a shared channel.
+- **`SLACK_NOTIFICATIONS` is shared, not split per notification type** — see Configuration variables above.
 
 ---
 
@@ -194,6 +206,7 @@ Reuses the existing `SLACK_WEBHOOK_URL` secret and `SLACK_NOTIFICATIONS` variabl
 | `tests/test_runner_lib.py` | Add tests for `is_new`/`score` detection, `write_new_repos()`, aggregation, annotations. |
 | `tests/test_collect_summary.py` | Add tests for new GH outputs. |
 | `tests/test_e2e.py` | Extend `test_successful_assessment` with `is_new`/`score` assertions. |
+| `README.md` | Expand the "Notifications" section to describe the new-repo-scored notification and note that it shares the `SLACK_NOTIFICATIONS`/`SLACK_WEBHOOK_URL` toggle with failure notifications. |
 
 **No changes to:**
 - `.github/workflows/assess-manual.yml`
