@@ -26,6 +26,8 @@ class AssessmentResult:
     category: str
     message: str
     output_path: str
+    is_new: bool = False
+    score: Optional[float] = None
 
 
 def _validate_repos_yaml(data: dict, path: Path) -> None:
@@ -195,6 +197,15 @@ def _prior_commit_hash(latest_json: Path) -> Optional[str]:
         return None
 
 
+def _read_overall_score(json_path: Path) -> Optional[float]:
+    """Return overall_score from an assessment JSON file, or None if unreadable."""
+    try:
+        with open(json_path) as f:
+            return json.load(f).get("overall_score")
+    except Exception:
+        return None
+
+
 def assess_repo(org: str, repo: str, output_dir: Path) -> AssessmentResult:
     """
     Clone repo, run agentready container, extract JSON, write to submissions dir.
@@ -259,6 +270,9 @@ def assess_repo(org: str, repo: str, output_dir: Path) -> AssessmentResult:
                                     message="repo has no commits", output_path="")
         head_hash = head_result.stdout.decode().strip()
         existing_latest = repo_submissions_dir / "assessment-latest.json"
+        # Computed via existence, not via prior_hash being None — a corrupted or
+        # unparseable existing file must not be misreported as "new".
+        is_new = not existing_latest.exists()
         prior_hash = _prior_commit_hash(existing_latest)
         if prior_hash and head_hash == prior_hash:
             return AssessmentResult(repo=repo, status="skipped", category="unchanged",
@@ -313,6 +327,7 @@ def assess_repo(org: str, repo: str, output_dir: Path) -> AssessmentResult:
 
         dest_json = repo_submissions_dir / src_json.name
         shutil.copy2(src_json, dest_json)
+        score = _read_overall_score(dest_json)
 
         symlink = repo_submissions_dir / "assessment-latest.json"
         if symlink.exists() or symlink.is_symlink():
@@ -320,7 +335,8 @@ def assess_repo(org: str, repo: str, output_dir: Path) -> AssessmentResult:
         symlink.symlink_to(src_json.name)
 
         return AssessmentResult(repo=repo, status="succeeded", category="",
-                                message="", output_path=str(dest_json))
+                                message="", output_path=str(dest_json),
+                                is_new=is_new, score=score)
 
 
 def run_batch(

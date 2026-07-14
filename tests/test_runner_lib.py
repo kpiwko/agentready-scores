@@ -151,6 +151,112 @@ class TestAssessRepo:
         assert result.category == "container_failure"
         assert "container crashed" in result.message
 
+    def test_new_repo_sets_is_new_and_score(self, tmp_path):
+        # No pre-existing assessment-latest.json for this repo — first time ever assessed.
+        call_count = {"n": 0}
+
+        def mock_run(cmd, *args, **kwargs):
+            call_count["n"] += 1
+            if call_count["n"] == 1:
+                return MagicMock(returncode=0)  # git clone
+            if call_count["n"] == 2:
+                m = MagicMock()
+                m.returncode = 0
+                m.stdout = b"abc123\n"
+                return m  # git rev-parse HEAD
+            # podman run — write a fake assessment JSON into the mounted output dir
+            output_dir = None
+            for arg in cmd:
+                if isinstance(arg, str) and arg.endswith(":/reports:z"):
+                    output_dir = Path(arg.split(":")[0])
+            assert output_dir is not None, "could not find /reports volume mount in podman command"
+            (output_dir / "assessment-20260101-000000.json").write_text(
+                json.dumps({"overall_score": 42.5, "repository": {"commit_hash": "abc123"}})
+            )
+            return MagicMock(returncode=0)
+
+        with patch("runner_lib.check_repo_access", return_value="accessible"), \
+             patch("runner_lib.subprocess.run", side_effect=mock_run), \
+             patch("runner_lib.subprocess.check_output", return_value=b"1000\n"):
+            result = assess_repo("myorg", "new-repo", tmp_path)
+
+        assert result.status == "succeeded"
+        assert result.is_new is True
+        assert result.score == 42.5
+
+    def test_existing_repo_new_commit_is_not_new(self, tmp_path):
+        repo_dir = tmp_path / "myorg" / "existing-repo"
+        repo_dir.mkdir(parents=True)
+        (repo_dir / "assessment-latest.json").write_text(
+            json.dumps({"overall_score": 10.0, "repository": {"commit_hash": "oldsha"}})
+        )
+
+        call_count = {"n": 0}
+
+        def mock_run(cmd, *args, **kwargs):
+            call_count["n"] += 1
+            if call_count["n"] == 1:
+                return MagicMock(returncode=0)
+            if call_count["n"] == 2:
+                m = MagicMock()
+                m.returncode = 0
+                m.stdout = b"newsha\n"
+                return m
+            output_dir = None
+            for arg in cmd:
+                if isinstance(arg, str) and arg.endswith(":/reports:z"):
+                    output_dir = Path(arg.split(":")[0])
+            assert output_dir is not None
+            (output_dir / "assessment-20260101-000000.json").write_text(
+                json.dumps({"overall_score": 55.0, "repository": {"commit_hash": "newsha"}})
+            )
+            return MagicMock(returncode=0)
+
+        with patch("runner_lib.check_repo_access", return_value="accessible"), \
+             patch("runner_lib.subprocess.run", side_effect=mock_run), \
+             patch("runner_lib.subprocess.check_output", return_value=b"1000\n"):
+            result = assess_repo("myorg", "existing-repo", tmp_path)
+
+        assert result.status == "succeeded"
+        assert result.is_new is False
+        assert result.score == 55.0
+
+    def test_corrupted_existing_file_is_not_new(self, tmp_path):
+        # File exists but fails to parse — must NOT be reported as new, even though
+        # _prior_commit_hash() returns None for it (same as a genuinely missing file).
+        repo_dir = tmp_path / "myorg" / "flaky-repo"
+        repo_dir.mkdir(parents=True)
+        (repo_dir / "assessment-latest.json").write_text("not valid json{")
+
+        call_count = {"n": 0}
+
+        def mock_run(cmd, *args, **kwargs):
+            call_count["n"] += 1
+            if call_count["n"] == 1:
+                return MagicMock(returncode=0)
+            if call_count["n"] == 2:
+                m = MagicMock()
+                m.returncode = 0
+                m.stdout = b"newsha\n"
+                return m
+            output_dir = None
+            for arg in cmd:
+                if isinstance(arg, str) and arg.endswith(":/reports:z"):
+                    output_dir = Path(arg.split(":")[0])
+            assert output_dir is not None
+            (output_dir / "assessment-20260101-000000.json").write_text(
+                json.dumps({"overall_score": 30.0, "repository": {"commit_hash": "newsha"}})
+            )
+            return MagicMock(returncode=0)
+
+        with patch("runner_lib.check_repo_access", return_value="accessible"), \
+             patch("runner_lib.subprocess.run", side_effect=mock_run), \
+             patch("runner_lib.subprocess.check_output", return_value=b"1000\n"):
+            result = assess_repo("myorg", "flaky-repo", tmp_path)
+
+        assert result.status == "succeeded"
+        assert result.is_new is False
+
 
 class TestRunBatchInaccessible:
     def test_inaccessible_repos_separated(self, tmp_path):
