@@ -1,12 +1,16 @@
 import json
 import subprocess
 import sys
+import yaml
 from pathlib import Path
 from unittest.mock import patch, MagicMock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "runner"))
 
-from runner_lib import AssessmentResult, assess_repo, check_repo_access, run_batch, write_error_details, load_error_details
+from runner_lib import (
+    AssessmentResult, assess_repo, check_repo_access, run_batch,
+    write_error_details, load_error_details, write_new_repos, load_new_repos,
+)
 
 
 class TestAssessmentResult:
@@ -433,3 +437,35 @@ class TestLoadErrorDetails:
         }))
         entries = load_error_details(tmp_path)
         assert entries[0]["org"] == "myorg"
+
+
+class TestWriteNewRepos:
+    def test_writes_expected_shape(self, tmp_path):
+        path = tmp_path / "new-myorg.yaml"
+        write_new_repos(path, "myorg", [("repo-a", 42.5), ("repo-b", 18.0)])
+        with open(path) as f:
+            data = yaml.safe_load(f)
+        assert data["org"] == "myorg"
+        assert data["repos"] == [
+            {"name": "repo-a", "score": 42.5},
+            {"name": "repo-b", "score": 18.0},
+        ]
+
+    def test_handles_missing_score(self, tmp_path):
+        path = tmp_path / "new-myorg.yaml"
+        write_new_repos(path, "myorg", [("repo-a", None)])
+        with open(path) as f:
+            data = yaml.safe_load(f)
+        assert data["repos"] == [{"name": "repo-a", "score": None}]
+
+
+class TestLoadNewRepos:
+    def test_reads_multiple_files(self, tmp_path):
+        write_new_repos(tmp_path / "new-orgA.yaml", "orgA", [("r1", 10.0)])
+        write_new_repos(tmp_path / "new-orgB.yaml", "orgB", [("r2", 20.0)])
+        entries = load_new_repos(tmp_path)
+        assert {"org": "orgA", "name": "r1", "score": 10.0} in entries
+        assert {"org": "orgB", "name": "r2", "score": 20.0} in entries
+
+    def test_no_files_returns_empty(self, tmp_path):
+        assert load_new_repos(tmp_path) == []

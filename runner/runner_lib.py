@@ -437,6 +437,14 @@ def write_failed_repos(path: Path, org: str, repos: List[str]) -> None:
         yaml.dump(data, f, default_flow_style=False)
 
 
+def write_new_repos(path: Path, org: str, repos: List[Tuple[str, Optional[float]]]) -> None:
+    """Write newly-scored repos (name + score) to a YAML file."""
+    data = {"org": org, "repos": [{"name": name, "score": score} for name, score in repos]}
+    with open(path, "w") as f:
+        f.write(f"# New repos scored from {datetime.now(timezone.utc).isoformat()}\n")
+        yaml.dump(data, f, default_flow_style=False)
+
+
 def validate_token() -> bool:
     """Check if GH_TOKEN is set and valid by calling the /user endpoint."""
     token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
@@ -526,4 +534,16 @@ def load_error_details(runner_dir: Path) -> list:
         org = data.get("org", "?")
         for entry in data.get("errors", []):
             entries.append({"org": org, **entry})
+    return entries
+
+
+def load_new_repos(runner_dir: Path) -> list:
+    """Read all new-*.yaml files and return a flat list of {org, name, score} entries."""
+    entries = []
+    for path in sorted(runner_dir.glob("new-*.yaml")):
+        with open(path) as f:
+            data = yaml.safe_load(f)
+        org = data.get("org", "?")
+        for repo in data.get("repos") or []:
+            entries.append({"org": org, "name": repo.get("name", "?"), "score": repo.get("score")})
     return entries

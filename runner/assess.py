@@ -76,6 +76,7 @@ def process_org(org, repos, exclusions, args, runner_lib):
     commit_results = runner_lib["commit_results"]
     write_failed_repos = runner_lib["write_failed_repos"]
     write_error_details_fn = runner_lib["write_error_details"]
+    write_new_repos_fn = runner_lib["write_new_repos"]
 
     if not repos:
         print(f"No repos listed for {org}, discovering all public repos...")
@@ -118,6 +119,14 @@ def process_org(org, repos, exclusions, args, runner_lib):
     elif inaccessible_path.exists():
         inaccessible_path.unlink()
 
+    new_scored = [(r.repo, r.score) for r in results if r.status == "succeeded" and r.is_new]
+    new_path = STATUS_DIR / f"new-{org}.yaml"
+    if new_scored:
+        write_new_repos_fn(new_path, org, new_scored)
+        print(f"{len(new_scored)} new repo(s) scored. Written to {new_path}")
+    elif new_path.exists():
+        new_path.unlink()
+
     errors_path = STATUS_DIR / f"errors-{org}.json"
     write_error_details_fn(errors_path, org, results)
 
@@ -137,6 +146,7 @@ def main():
         commit_results,
         write_failed_repos,
         write_error_details,
+        write_new_repos,
     )
 
     runner_lib = {
@@ -146,6 +156,7 @@ def main():
         "commit_results": commit_results,
         "write_failed_repos": write_failed_repos,
         "write_error_details": write_error_details,
+        "write_new_repos": write_new_repos,
     }
 
     total_succeeded = total_failed = total_inaccessible = 0
