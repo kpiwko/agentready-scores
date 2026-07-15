@@ -175,3 +175,5 @@ DevLake discovers all `{org}/{repo}` scopes from the submissions tree and ingest
 ## Notifications
 
 Slack failure notifications are sent when `SLACK_NOTIFICATIONS = 'true'` is set as a repository variable and `SLACK_WEBHOOK_URL` is configured as a secret. Notifications fire on both manual and scheduled workflow failures.
+
+The scheduled workflow also sends a batched Slack message whenever any repository gets its first-ever successful score in that run, and emits a `::notice::` GitHub Actions annotation per newly-scored repo on both workflows. New-repo notifications share the same `SLACK_NOTIFICATIONS`/`SLACK_WEBHOOK_URL` configuration as failure notifications — there is no separate toggle, and no manual-workflow Slack message for new repos.
