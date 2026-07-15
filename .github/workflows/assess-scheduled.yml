@@ -114,10 +114,8 @@ jobs:
       - name: Commit failed/inaccessible/new repos YAML (if any)
         if: always()
         run: |
-          shopt -s nullglob
-          files=(runner/status/failed-*.yaml runner/status/inaccessible-*.yaml runner/status/new-*.yaml)
-          if [ ${#files[@]} -gt 0 ]; then
-            git add "${files[@]}"
+          git add -A -- 'runner/status/*.yaml'
+          if ! git diff --cached --quiet; then
             git commit -m "chore: record failed/inaccessible/new repos from run ${{ github.run_id }}" || true
             git push || true
           fi
