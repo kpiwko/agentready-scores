@@ -470,7 +470,7 @@ def validate_token() -> bool:
 
 
 def collect_summary(runner_dir: Path) -> dict:
-    """Read failed/inaccessible YAML files and return a structured summary."""
+    """Read failed/inaccessible/new-repo YAML files and return a structured summary."""
     failed_files = sorted(runner_dir.glob("failed-*.yaml"))
     inaccessible_files = sorted(runner_dir.glob("inaccessible-*.yaml"))
 
@@ -494,6 +494,17 @@ def collect_summary(runner_dir: Path) -> dict:
     if failed_count > 20:
         repos_str += f" ... and {failed_count - 20} more"
 
+    new_entries = load_new_repos(runner_dir)
+    new_repos_list = [
+        f"{e['org']}/{e['name']} ({e['score'] if e['score'] is not None else 'N/A'})"
+        for e in new_entries
+    ]
+    new_repos_count = len(new_repos_list)
+    new_truncated = new_repos_list[:20]
+    new_repos_str = ", ".join(new_truncated)
+    if new_repos_count > 20:
+        new_repos_str += f" ... and {new_repos_count - 20} more"
+
     return {
         "has_failures": failed_count > 0,
         "failed_count": failed_count,
@@ -501,6 +512,9 @@ def collect_summary(runner_dir: Path) -> dict:
         "inaccessible_count": inaccessible_count,
         "failed_files": failed_files,
         "inaccessible_files": inaccessible_files,
+        "has_new_repos": new_repos_count > 0,
+        "new_repos_count": new_repos_count,
+        "new_repos": new_repos_str,
     }
 
 

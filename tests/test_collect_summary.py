@@ -8,7 +8,7 @@ import json
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "runner"))
 
-from runner_lib import validate_token, collect_summary
+from runner_lib import validate_token, collect_summary, write_new_repos
 from collect_summary import emit_gha_annotations
 
 
@@ -53,6 +53,9 @@ class TestCollectSummary:
         assert result["failed_count"] == 0
         assert result["failed_repos"] == ""
         assert result["inaccessible_count"] == 0
+        assert result["has_new_repos"] is False
+        assert result["new_repos_count"] == 0
+        assert result["new_repos"] == ""
 
     def test_failures_only(self, tmp_path):
         self._write_yaml(tmp_path / "failed-myorg.yaml", "myorg", ["repo-a", "repo-b"])
@@ -96,6 +99,31 @@ class TestCollectSummary:
         result = collect_summary(tmp_path)
         assert result["has_failures"] is False
         assert result["failed_count"] == 0
+
+    def test_new_repos_only(self, tmp_path):
+        write_new_repos(tmp_path / "new-myorg.yaml", "myorg", [("repo-a", 42.5)])
+        result = collect_summary(tmp_path)
+        assert result["has_new_repos"] is True
+        assert result["new_repos_count"] == 1
+        assert "myorg/repo-a (42.5)" in result["new_repos"]
+
+    def test_new_repos_multiple_orgs(self, tmp_path):
+        write_new_repos(tmp_path / "new-orgA.yaml", "orgA", [("r1", 10.0)])
+        write_new_repos(tmp_path / "new-orgB.yaml", "orgB", [("r2", 20.0)])
+        result = collect_summary(tmp_path)
+        assert result["new_repos_count"] == 2
+
+    def test_new_repos_truncated_at_20(self, tmp_path):
+        repos = [(f"repo-{i}", float(i)) for i in range(25)]
+        write_new_repos(tmp_path / "new-bigorg.yaml", "bigorg", repos)
+        result = collect_summary(tmp_path)
+        assert result["new_repos_count"] == 25
+        assert "and 5 more" in result["new_repos"]
+
+    def test_new_repo_missing_score_shows_na(self, tmp_path):
+        write_new_repos(tmp_path / "new-myorg.yaml", "myorg", [("weird-repo", None)])
+        result = collect_summary(tmp_path)
+        assert "myorg/weird-repo (N/A)" in result["new_repos"]
 
 
 class TestCollectSummaryCLI:
@@ -153,6 +181,23 @@ class TestCollectSummaryCLI:
             capture_output=True, text=True, env=env,
         )
         assert result.returncode == 0
+
+    def test_new_repos_reported_in_output(self, tmp_path):
+        data = {"org": "testorg", "repos": [{"name": "fresh-repo", "score": 33.0}]}
+        with open(tmp_path / "new-testorg.yaml", "w") as f:
+            yaml.dump(data, f)
+        output_file = tmp_path / "github_output"
+        output_file.touch()
+        env = {**os.environ, "GITHUB_OUTPUT": str(output_file)}
+        result = subprocess.run(
+            [sys.executable, self.SCRIPT, "--runner-dir", str(tmp_path)],
+            capture_output=True, text=True, env=env,
+        )
+        assert result.returncode == 0
+        content = output_file.read_text()
+        assert "has_new_repos=true" in content
+        assert "new_repos_count=1" in content
+        assert "testorg/fresh-repo" in content
 
 
 class TestEmitGhaAnnotations:
@@ -224,3 +269,15 @@ class TestEmitGhaAnnotations:
         out = capsys.readouterr().out
         assert "orgA/r1" in out
         assert "orgB/r2" in out
+
+    def test_new_repo_emits_notice(self, tmp_path, capsys):
+        write_new_repos(tmp_path / "new-myorg.yaml", "myorg", [("fresh-repo", 33.0)])
+        emit_gha_annotations(tmp_path)
+        out = capsys.readouterr().out
+        assert "::notice title=new_repo::myorg/fresh-repo: scored 33.0" in out
+
+    def test_new_repo_missing_score_annotation_shows_na(self, tmp_path, capsys):
+        write_new_repos(tmp_path / "new-myorg.yaml", "myorg", [("weird-repo", None)])
+        emit_gha_annotations(tmp_path)
+        out = capsys.readouterr().out
+        assert "::notice title=new_repo::myorg/weird-repo: scored N/A" in out

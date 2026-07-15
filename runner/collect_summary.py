@@ -8,7 +8,7 @@ from pathlib import Path
 SCRIPT_DIR = Path(__file__).parent
 sys.path.insert(0, str(SCRIPT_DIR))
 
-from runner_lib import validate_token, collect_summary, load_error_details
+from runner_lib import validate_token, collect_summary, load_error_details, load_new_repos
 
 
 def write_github_output(lines: list[str]) -> None:
@@ -21,7 +21,7 @@ def write_github_output(lines: list[str]) -> None:
 
 
 def emit_gha_annotations(runner_dir: Path) -> None:
-    """Read errors-*.json and emit ::error/::warning GHA annotations."""
+    """Read errors-*.json/new-*.yaml and emit ::error/::warning/::notice GHA annotations."""
     entries = load_error_details(runner_dir)
     for entry in entries:
         org = entry.get("org", "?")
@@ -35,6 +35,10 @@ def emit_gha_annotations(runner_dir: Path) -> None:
         elif category in ("auth_forbidden", "auth_not_found"):
             print(f"::warning title={category}::{org}/{repo}: {message}")
         # empty and unchanged: no annotation
+
+    for entry in load_new_repos(runner_dir):
+        score = entry["score"] if entry["score"] is not None else "N/A"
+        print(f"::notice title=new_repo::{entry['org']}/{entry['name']}: scored {score}")
 
 
 def main() -> int:
@@ -68,6 +72,9 @@ def main() -> int:
         f"has_failures={'true' if summary['has_failures'] else 'false'}",
         f"failed_count={summary['failed_count']}",
         f"failed_repos={summary['failed_repos']}",
+        f"has_new_repos={'true' if summary['has_new_repos'] else 'false'}",
+        f"new_repos_count={summary['new_repos_count']}",
+        f"new_repos={summary['new_repos']}",
     ]
     write_github_output(output_lines)
 
