@@ -49,6 +49,9 @@ jobs:
       failed_count: ${{ steps.summary.outputs.failed_count }}
       failed_repos: ${{ steps.summary.outputs.failed_repos }}
       has_failures: ${{ steps.summary.outputs.has_failures }}
+      new_repos_count: ${{ steps.summary.outputs.new_repos_count }}
+      new_repos: ${{ steps.summary.outputs.new_repos }}
+      has_new_repos: ${{ steps.summary.outputs.has_new_repos }}
 
     steps:
       - name: Checkout central repo
@@ -108,13 +111,13 @@ jobs:
         id: summary
         run: python3 runner/collect_summary.py
 
-      - name: Commit failed/inaccessible repos YAML (if any)
+      - name: Commit failed/inaccessible/new repos YAML (if any)
         if: always()
         run: |
-          files=$(ls runner/status/failed-*.yaml runner/status/inaccessible-*.yaml 2>/dev/null || true)
+          files=$(ls runner/status/failed-*.yaml runner/status/inaccessible-*.yaml runner/status/new-*.yaml 2>/dev/null || true)
           if [ -n "$files" ]; then
-            git add runner/status/failed-*.yaml runner/status/inaccessible-*.yaml 2>/dev/null || true
-            git commit -m "chore: record failed/inaccessible repos from run ${{ github.run_id }}" || true
+            git add runner/status/failed-*.yaml runner/status/inaccessible-*.yaml runner/status/new-*.yaml 2>/dev/null || true
+            git commit -m "chore: record failed/inaccessible/new repos from run ${{ github.run_id }}" || true
             git push || true
           fi
 
@@ -149,6 +152,28 @@ jobs:
                   { "title": "Failed repos", "value": "${{ needs.assess.outputs.failed_repos || 'unknown' }}", "short": false },
                   { "title": "Run summary", "value": "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}", "short": false },
                   { "title": "Failed repos artifact", "value": "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}#artifacts", "short": false }
+                ]
+              }]
+            }
+
+  notify-new-repos:
+    runs-on: ubuntu-latest
+    needs: assess
+    if: success() && needs.assess.outputs.has_new_repos == 'true' && vars.SLACK_NOTIFICATIONS == 'true'
+    steps:
+      - name: Notify Slack of newly-scored repos
+        uses: slackapi/slack-github-action@v2
+        with:
+          webhook: ${{ secrets.SLACK_WEBHOOK_URL }}
+          webhook-type: incoming-webhook
+          payload: |
+            {
+              "text": ":tada: *New repo(s) scored* — ${{ needs.assess.outputs.new_repos_count }} repo(s)",
+              "attachments": [{
+                "color": "good",
+                "fields": [
+                  { "title": "New repos", "value": "${{ needs.assess.outputs.new_repos }}", "short": false },
+                  { "title": "Run summary", "value": "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}", "short": false }
                 ]
               }]
             }
