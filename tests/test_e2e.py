@@ -27,6 +27,9 @@ class TestE2EPipeline:
         assert Path(result.output_path).exists()
         latest = tmp_path / "konflux-ci" / "build-definitions" / "assessment-latest.json"
         assert latest.is_symlink()
+        # tmp_path is fresh for every test — no prior assessment-latest.json existed
+        assert result.is_new is True
+        assert isinstance(result.score, (int, float))
 
     def test_nonexistent_repo(self, tmp_path):
         """A repo that doesn't exist should be skipped with auth_not_found."""
