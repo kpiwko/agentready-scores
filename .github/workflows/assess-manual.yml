@@ -99,9 +99,10 @@ jobs:
       - name: Commit failed/inaccessible repos YAML (if any)
         if: always()
         run: |
-          files=$(ls runner/status/failed-*.yaml runner/status/inaccessible-*.yaml 2>/dev/null || true)
-          if [ -n "$files" ]; then
-            git add runner/status/failed-*.yaml runner/status/inaccessible-*.yaml 2>/dev/null || true
+          shopt -s nullglob
+          files=(runner/status/failed-*.yaml runner/status/inaccessible-*.yaml)
+          if [ ${#files[@]} -gt 0 ]; then
+            git add "${files[@]}"
             git commit -m "chore: record failed/inaccessible repos from run ${{ github.run_id }}" || true
             git push || true
           fi
