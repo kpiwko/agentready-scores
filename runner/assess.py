@@ -30,6 +30,7 @@ from pathlib import Path
 
 SCRIPT_DIR = Path(__file__).parent
 REPO_ROOT = SCRIPT_DIR.parent
+STATUS_DIR = SCRIPT_DIR / "status"
 
 
 def parse_args():
@@ -101,21 +102,23 @@ def process_org(org, repos, exclusions, args, runner_lib):
     if succeeded:
         commit_results(REPO_ROOT, org, succeeded)
 
-    failed_path = SCRIPT_DIR / f"failed-{org}.yaml"
+    STATUS_DIR.mkdir(exist_ok=True)
+
+    failed_path = STATUS_DIR / f"failed-{org}.yaml"
     if failed:
         write_failed_repos(failed_path, org, failed)
         print(f"{len(failed)} repos failed. Written to {failed_path}")
     elif failed_path.exists():
         failed_path.unlink()
 
-    inaccessible_path = SCRIPT_DIR / f"inaccessible-{org}.yaml"
+    inaccessible_path = STATUS_DIR / f"inaccessible-{org}.yaml"
     if inaccessible:
         write_failed_repos(inaccessible_path, org, inaccessible)
         print(f"{len(inaccessible)} repos inaccessible. Written to {inaccessible_path}")
     elif inaccessible_path.exists():
         inaccessible_path.unlink()
 
-    errors_path = SCRIPT_DIR / f"errors-{org}.json"
+    errors_path = STATUS_DIR / f"errors-{org}.json"
     write_error_details_fn(errors_path, org, results)
 
     return len(succeeded), len(failed), len(inaccessible), results

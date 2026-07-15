@@ -27,7 +27,7 @@ assess-org org:
 
 # Re-run failed repos for an org
 assess-retry org:
-    uv run runner/assess.py --from-file runner/failed-{{org}}.yaml
+    uv run runner/assess.py --from-file runner/status/failed-{{org}}.yaml
 
 # Collect summary and emit GHA annotations
 collect-summary:

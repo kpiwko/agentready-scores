@@ -216,17 +216,29 @@ def assess_repo(org: str, repo: str, output_dir: Path) -> AssessmentResult:
         output_tmp = Path(tmp) / "output"
         output_tmp.mkdir()
 
-        # Shallow clone
+        # Shallow clone — use a credential helper to authenticate without
+        # exposing the token in the URL or process arguments
+        token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") or ""
+        clone_url = f"https://github.com/{org}/{repo}.git"
+        clone_extra = []
+        clone_env = None
+        if token:
+            helper = Path(tmp) / "credential-helper.sh"
+            helper.write_text(
+                "#!/bin/sh\n"
+                "echo username=x-access-token\n"
+                'echo "password=$GIT_CLONE_TOKEN"\n'
+            )
+            helper.chmod(0o755)
+            clone_env = {**os.environ, "GIT_CLONE_TOKEN": token}
+            clone_extra = ["-c", "credential.helper=", "-c", f"credential.helper=!'{helper}'"]
         try:
             subprocess.run(
-                [
-                    "git", "clone", "--depth=1",
-                    f"https://github.com/{org}/{repo}.git",
-                    str(clone_dir),
-                ],
+                ["git"] + clone_extra + ["clone", "--depth=1", clone_url, str(clone_dir)],
                 check=True,
                 capture_output=True,
                 timeout=120,
+                env=clone_env,
             )
         except subprocess.CalledProcessError as e:
             stderr = (e.stderr or b"").decode(errors="replace")[:500]

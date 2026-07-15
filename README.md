@@ -18,6 +18,9 @@ runner/
   orgs/
     example.yaml   ← copy and rename for each org you want to assess
     {org}.yaml     ← your org config (org name + optional exclude list)
+  status/
+    failed-{org}.yaml       ← repos that failed assessment
+    inaccessible-{org}.yaml ← repos the token can't reach
 tests/
   test_runner_lib.py
   test_collect_summary.py
@@ -111,8 +114,8 @@ The runner distinguishes two kinds of problems:
 
 | File | Cause | Retried? | Fails workflow? |
 |------|-------|----------|-----------------|
-| `runner/failed-{org}.yaml` | Assessment error (timeout, container crash, missing output) | Yes (`--retries`) | Yes |
-| `runner/inaccessible-{org}.yaml` | Token cannot reach the repo (private, 403/404) | No | No |
+| `runner/status/failed-{org}.yaml` | Assessment error (timeout, container crash, missing output) | Yes (`--retries`) | Yes |
+| `runner/status/inaccessible-{org}.yaml` | Token cannot reach the repo (private, 403/404) | No | No |
 
 Both files use the same YAML format as org configs. On a fully clean run the corresponding file is removed.
 
@@ -127,7 +130,7 @@ just assess-retry {your-org}
 1. Go to **Actions → Assess repos (manual) → Run workflow**
 2. In the `from_file` field enter the path to the failure file, e.g.:
    ```
-   runner/failed-konflux-ci.yaml
+   runner/status/failed-konflux-ci.yaml
    ```
 3. Click **Run workflow** — only the previously failed repos will be assessed
 

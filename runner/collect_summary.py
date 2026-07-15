@@ -28,7 +28,7 @@ def emit_gha_annotations(runner_dir: Path) -> None:
         repo = entry.get("repo", "?")
         status = entry.get("status", "")
         category = entry.get("category", "")
-        message = entry.get("message", "")
+        message = entry.get("message", "").replace("\n", " ").replace("\r", "").strip()
 
         if status == "failed":
             print(f"::error title={category}::{org}/{repo}: {message}")
@@ -44,7 +44,7 @@ def main() -> int:
         help="Validate GH_TOKEN and exit",
     )
     parser.add_argument(
-        "--runner-dir", type=Path, default=SCRIPT_DIR,
+        "--runner-dir", type=Path, default=SCRIPT_DIR / "status",
         help="Directory containing failed-*.yaml and inaccessible-*.yaml",
     )
     args = parser.parse_args()
